@@ -1,0 +1,255 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no" />
+  <title>Cheese Witch & Puppet Prince — Play</title>
+  <style>
+    html,body { margin:0; padding:0; height:100%; background:#87CEEB; }
+    #game { width:100%; height:100vh; display:block; image-rendering: pixelated; }
+    body, canvas { -webkit-user-select:none; -ms-user-select:none; user-select:none; touch-action:none; -webkit-tap-highlight-color: transparent;}
+    .hint { position:fixed; left:8px; top:8px; background:rgba(255,255,255,0.9); padding:6px 8px; border-radius:6px; font-family:monospace; font-size:12px; z-index:999; }
+    .credit { position:fixed; right:8px; bottom:8px; background:rgba(255,255,255,0.9); padding:6px 8px; border-radius:6px; font-family:monospace; font-size:11px; z-index:999; }
+  </style>
+  <!-- Phaser CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/phaser@3.60.0/dist/phaser.min.js"></script>
+</head>
+<body>
+  <div class="hint">Left side: drag/tap = Cheese Witch (move & attack). Right side: drag/tap = Puppet Prince (move & attack). Swipe up to jump.</div>
+  <div id="game"></div>
+  <div class="credit">Prototype — Classic 8-bit vibe</div>
+
+<script>
+/* Mobile-ready Phaser 3 side-scroller prototype
+   - Save this as index.html, host via GitHub Pages (see steps below)
+   - Pixel-art look is emulated with canvas textures and pixelated scaling
+*/
+
+const WIDTH = Math.min(window.innerWidth, 960);
+const HEIGHT = Math.min(window.innerHeight, 640);
+
+const config = {
+  type: Phaser.AUTO,
+  parent: 'game',
+  width: WIDTH,
+  height: HEIGHT,
+  backgroundColor: 0x87CEEB,
+  pixelArt: true,
+  scale: {
+    mode: Phaser.Scale.FIT,
+    autoCenter: Phaser.Scale.CENTER_BOTH
+  },
+  physics: {
+    default: 'arcade',
+    arcade: { gravity: { y: 1100 }, debug: false }
+  },
+  scene: { preload, create, update }
+};
+
+new Phaser.Game(config);
+
+function makePixelTexture(scene, key, color, w=16, h=16, outline=false) {
+  // create a tiny canvas texture used as sprite
+  const canvas = document.createElement('canvas');
+  canvas.width = w;
+  canvas.height = h;
+  const ctx = canvas.getContext('2d');
+  ctx.fillStyle = color;
+  ctx.fillRect(0,0,w,h);
+  if (outline) {
+    ctx.strokeStyle = '#000';
+    ctx.lineWidth = 1;
+    ctx.strokeRect(0.5,0.5,w-1,h-1);
+  }
+  scene.textures.addImage(key, canvas);
+}
+
+function preload() {
+  // generate basic pixel textures
+  makePixelTexture(this, 'cheeseWitch', '#FFD54F', 16,24, true);
+  makePixelTexture(this, 'puppetPrince', '#F06265', 16,24, true);
+  makePixelTexture(this, 'cat', '#111111', 14,10, true);
+  makePixelTexture(this, 'monster1', '#66BB6A', 16,16, true);
+  makePixelTexture(this, 'monster2', '#FF8A80', 16,16, true);
+  makePixelTexture(this, 'cheeseProj', '#FFB300', 6,6, false);
+  makePixelTexture(this, 'puppetProj', '#7E57C2', 6,6, false);
+  makePixelTexture(this, 'tile', '#6DBF4B', 32,32, true);
+  // small cloud / background elements
+  makePixelTexture(this, 'cloud', '#FFFFFF', 24,12, false);
+}
+
+let camera, cheeseWitch, puppetPrince, catSprite, projectiles, enemies, boss;
+let leftPointer = null, rightPointer = null;
+
+function create() {
+  // background parallax
+  this.add.tileSprite(0, 0, WIDTH*3, HEIGHT, 'cloud').setOrigin(0,0).setScrollFactor(0.2);
+
+  // ground tiles (static)
+  const platforms = this.physics.add.staticGroup();
+  for (let i=0; i<300; i++) {
+    platforms.create(i*32, HEIGHT-32, 'tile').setOrigin(0,0).refreshBody();
+  }
+
+  // players
+  cheeseWitch = this.physics.add.sprite(120, HEIGHT-120, 'cheeseWitch').setScale(2).setOrigin(0.5,1);
+  cheeseWitch.setCollideWorldBounds(true);
+  cheeseWitch.body.setSize(14,22);
+  cheeseWitch.speed = 220;
+  cheeseWitch.jump = -460;
+
+  puppetPrince = this.physics.add.sprite(320, HEIGHT-120, 'puppetPrince').setScale(2).setOrigin(0.5,1);
+  puppetPrince.setCollideWorldBounds(true);
+  puppetPrince.body.setSize(14,22);
+  puppetPrince.speed = 220;
+  puppetPrince.jump = -460;
+
+  this.physics.add.collider(cheeseWitch, platforms);
+  this.physics.add.collider(puppetPrince, platforms);
+
+  // cat (goal) placed far ahead
+  catSprite = this.add.sprite(1600, HEIGHT-80, 'cat').setScale(3).setOrigin(0.5,1);
+
+  // groups
+  projectiles = this.physics.add.group();
+  enemies = this.physics.add.group();
+
+  // spawn enemies spaced out
+  for (let i=0;i<12;i++) {
+    const ex = 450 + i*130 + Phaser.Math.Between(-30,30);
+    const key = (i%2===0) ? 'monster1' : 'monster2';
+    const m = enemies.create(ex, HEIGHT-80, key).setScale(2).setOrigin(0.5,1);
+    m.body.setSize(12,12);
+    m.setCollideWorldBounds(true);
+    m.setVelocityX(-Phaser.Math.Between(20,70));
+    m.health = 1;
+  }
+
+  // boss that stands near cat (fun-sucking wizard placeholder)
+  boss = this.physics.add.sprite(1800, HEIGHT-100, 'monster2').setScale(3).setOrigin(0.5,1);
+  boss.health = 8;
+  boss.setCollideWorldBounds(true);
+
+  // collisions
+  this.physics.add.overlap(projectiles, enemies, (proj, enem) => {
+    enem.health -= 1;
+    proj.destroy();
+    if (enem.health <= 0) enem.destroy();
+  });
+
+  this.physics.add.overlap(projectiles, boss, (proj, b) => {
+    b.health -= 1;
+    proj.destroy();
+    if (b.health <= 0) {
+      b.destroy();
+      showVictory(this);
+    }
+  });
+
+  // simple enemy hits player (no HP for now)
+  this.physics.add.overlap(enemies, cheeseWitch, () => {});
+  this.physics.add.overlap(enemies, puppetPrince, () => {});
+
+  // camera
+  camera = this.cameras.main;
+  camera.setBounds(0,0, 2200, HEIGHT);
+  camera.startFollow(cheeseWitch, true, 0.08, 0.08);
+
+  // pointer input handlers (touch-friendly)
+  this.input.on('pointerdown', (pointer) => {
+    if (pointer.x < WIDTH/2) {
+      leftPointer = pointer;
+      leftTap.call(this, pointer);
+    } else {
+      rightPointer = pointer;
+      rightTap.call(this, pointer);
+    }
+  });
+
+  this.input.on('pointerup', (pointer) => {
+    if (leftPointer && pointer.id === leftPointer.id) leftPointer = null;
+    if (rightPointer && pointer.id === rightPointer.id) rightPointer = null;
+  });
+
+  this.input.on('pointermove', (pointer) => {
+    if (leftPointer && pointer.id === leftPointer.id) {
+      const worldX = pointer.worldX;
+      const dx = worldX - cheeseWitch.x;
+      cheeseWitch.setVelocityX(Phaser.Math.Clamp(dx*2, -cheeseWitch.speed, cheeseWitch.speed));
+      if (pointer.velocity.y < -0.5 && cheeseWitch.body.onFloor()) cheeseWitch.setVelocityY(cheeseWitch.jump);
+    }
+    if (rightPointer && pointer.id === rightPointer.id) {
+      const worldX = pointer.worldX;
+      const dx = worldX - puppetPrince.x;
+      puppetPrince.setVelocityX(Phaser.Math.Clamp(dx*2, -puppetPrince.speed, puppetPrince.speed));
+      if (pointer.velocity.y < -0.5 && puppetPrince.body.onFloor()) puppetPrince.setVelocityY(puppetPrince.jump);
+    }
+  });
+
+  // pixelated look on canvas
+  this.game.canvas.style.imageRendering = 'pixelated';
+}
+
+function leftTap(pointer) {
+  const worldX = pointer.worldX, worldY = pointer.worldY;
+  // teleport-ish move toward tap (keeps controls snappy on mobile)
+  cheeseWitch.x = Phaser.Math.Clamp(worldX, camera.scrollX + 40, camera.scrollX + WIDTH - 40);
+  if (worldY < cheeseWitch.y - 30 && cheeseWitch.body.onFloor()) cheeseWitch.setVelocityY(cheeseWitch.jump);
+  // fire cheese blast to the right
+  const p = projectiles.create(cheeseWitch.x + 14, cheeseWitch.y - 20, 'cheeseProj').setScale(2);
+  p.body.allowGravity = false;
+  p.setVelocityX(520);
+  p.setCollideWorldBounds(false);
+}
+
+function rightTap(pointer) {
+  const worldX = pointer.worldX, worldY = pointer.worldY;
+  puppetPrince.x = Phaser.Math.Clamp(worldX, camera.scrollX + 40, camera.scrollX + WIDTH - 40);
+  if (worldY < puppetPrince.y - 30 && puppetPrince.body.onFloor()) puppetPrince.setVelocityY(puppetPrince.jump);
+  // send marionette left
+  const p = projectiles.create(puppetPrince.x - 14, puppetPrince.y - 20, 'puppetProj').setScale(2);
+  p.body.allowGravity = false;
+  p.setVelocityX(-420);
+  p.setCollideWorldBounds(false);
+}
+
+function update() {
+  // friction if no pointer controlling
+  if (!leftPointer) cheeseWitch.setVelocityX(Phaser.Math.Clamp(cheeseWitch.body.velocity.x*0.86, -cheeseWitch.speed, cheeseWitch.speed));
+  if (!rightPointer) puppetPrince.setVelocityX(Phaser.Math.Clamp(puppetPrince.body.velocity.x*0.86, -puppetPrince.speed, puppetPrince.speed));
+
+  // center camera between players for cooperative feel
+  const midX = (cheeseWitch.x + puppetPrince.x)/2;
+  camera.centerOnX(midX);
+
+  // remove offscreen projectiles
+  projectiles.getChildren().forEach(p => {
+    if (p.x > 2300 || p.x < -200) p.destroy();
+  });
+
+  // enemies simple AI
+  enemies.getChildren().forEach(e => {
+    const target = (Math.abs(e.x - cheeseWitch.x) < Math.abs(e.x - puppetPrince.x)) ? cheeseWitch : puppetPrince;
+    if (Math.abs(e.x - target.x) < 280) {
+      e.setVelocityX( (e.x < target.x) ? 45 : -45 );
+    }
+  });
+
+  // boss idle patrol
+  if (boss && boss.body) boss.setVelocityX( Math.sin(this.time.now/600) * 60 );
+
+  // win: reach cat
+  if (cheeseWitch.x > catSprite.x - 40 || puppetPrince.x > catSprite.x - 40) {
+    showVictory(this);
+    this.scene.pause();
+  }
+}
+
+function showVictory(scene) {
+  const style = { font: "28px monospace", fill: "#000", backgroundColor: "#fff" };
+  scene.add.text(camera.scrollX + WIDTH/2 - 120, HEIGHT/2 - 20, "You saved Max!", style).setScrollFactor(0);
+}
+
+</script>
+</body>
+</html>
